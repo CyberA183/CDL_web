@@ -1,8 +1,11 @@
 ---
 import CommunityLayout from '@layouts/CommunityLayout.astro';
 import { getCollection, type CollectionEntry } from 'astro:content';
-import { withBasePath } from '@lib/paths';
-import { AUDIENCE_LABELS, AUDIENCE_ROLES, communityDisplay } from '@lib/data/communityFilter';
+import { libraryHref } from '@lib/paths';
+import { AUDIENCE_ROLES, communityDisplay, countyInitial as initialFor } from '@lib/data/communityFilter';
+import { stateCountyOutline } from '@lib/data/countyOutline';
+import { countyBurst } from '@lib/data/countyBurst';
+import { pointillistScene } from '@lib/data/pointillistScene';
 
 export async function getStaticPaths() {
   const communities = await getCollection('communities');
@@ -19,14 +22,123 @@ interface Props {
 const { community } = Astro.props;
 const data = community.data;
 const { libraryTitle, welcomeHeading, placeName } = communityDisplay(data);
-const base = `/communities/${data.slug}`;
-const catalogHref = withBasePath(`${base}/catalog/`);
-const location = [data.county, data.state_code].filter(Boolean).join(', ');
+const catalogHref = libraryHref(data.slug, '/catalog/');
+
+// e.g. "Knox County, TN Community Data Library"; falls back to the entry's
+// `name` only if the county or state is missing (see communityDisplay).
+const pageHeading = libraryTitle;
+const footerTitle = libraryTitle;
+
+// Tagline under the heading, the same wording for every library, e.g.
+// "Curated open data resources for Knox County, Tennessee" (no full stop: it is
+// a phrase, not a sentence). Falls back to the
+// library name if the county or state is missing. (The entry's own description is
+// still used for the page's meta description.)
+const taglinePlace =
+  [data.county, data.state_name ?? data.state_code].every(Boolean)
+    ? `${data.county}, ${data.state_name ?? data.state_code}`
+    : placeName;
+const tagline = `Curated open data resources for ${taglinePlace}`; // a phrase, so no full stop
+
+// State + county for the header graphic: the whole state, with this county
+// filled in on it. Resolved at build time from the TIGER topology in
+// public/geo/boundaries/ by the entry's 5-digit county_fips (its first two
+// digits are the state), so the 800 KB file never reaches the browser. Null
+// when the code is missing/unknown, in which case the graphic is skipped and
+// the header text fills the row.
+// Straight-sided states (e.g. Tennessee) get a decorative tilt so they rise to
+// the right; states that already lean (e.g. California) keep their real angle.
+const shapes = stateCountyOutline(data.county_fips, {
+  tilt: { target: 10, max: 12 }, // degrees: lean to aim for / most we'll rotate
+});
+const stateLabel = data.state_name ?? data.state_code;
+const mapLabel = [data.county, stateLabel].every(Boolean)
+  ? `Map of ${stateLabel} with ${data.county} highlighted`
+  : `Map of ${stateLabel ?? 'the state'}`;
+
+// Dotted backdrop: a few rows of dots tracing the state's outline, then rays
+// of dots bursting outward from the outermost row. Built at build time from
+// the outline's points (see countyBurst), seeded by the slug so each library's
+// pattern is stable between builds but different from the next library's.
+// Colours repeat in the list to weight them (teal/green most common).
+const DOT_COLORS = [
+  '#0B5075', // deep blue
+  '#2BA58F',
+  '#2BA58F', // teal
+  '#3BAE7C',
+  '#3BAE7C', // green
+  '#7CC15D', // leaf green
+  '#A3CE7A', // pale green
+  '#8FD3D6', // light blue
+  '#F5B942', // gold
+];
+const ART_W = 420; // frame viewBox width
+const ART_H = 315; // frame viewBox height (4:3, matches the frame's aspect-ratio)
+
+// Decorative initial: first letter of the county name, capitalised (e.g. "K"
+// for Knox County), drawn in navy grosgrain to match the footer emblem's circle
+// (and the navy version of the nav ribbon). Washington, DC is its own case: its
+// one "county" is the whole district, so it always reads "DC" and may sit on
+// top of the county. Skipped if there's no county name.
+const isDC = data.state_code === 'DC';
+const countyInitial = initialFor(data);
+
+// Placement: countyBurst picks the spot and size for the letter so it NEVER
+// covers the county, stays inside the frame, and otherwise sits as large as
+// possible on the state, near the middle (see placeLetter).
+const burst = shapes
+  ? countyBurst(shapes.state, {
+      width: ART_W,
+      height: ART_H,
+      seed: String(data.slug),
+      colors: DOT_COLORS,
+      countyScale: 0.72, // share of the frame the state fills
+      avoid: shapes.county.rings, // the letter must never cover the county
+      letter: countyInitial
+        ? {
+            text: countyInitial,
+            coverCounty: isDC,
+            maxSize: ART_H * 0.62,
+            minSize: ART_H * 0.2,
+          }
+        : undefined,
+      rows: 2, // outline rows hugging the state
+      rays: false, // rows only; the pointillist scene fills the background
+      rowGap: 9, // distance between outline rows
+      spacing: 9, // distance between dots along a row or ray
+      rayEvery: 2, // a ray starts at every 2nd dot of the outer row
+      rayLength: [26, 60], // short / long ray lengths (alternating)
+    })
+  : null;
+
+// Very light pointillist landscape (sky, grass, sun, cloud, tree) in a
+// splotch-shaped patch behind the state; see pointillistScene.
+const sceneDots = burst
+  ? pointillistScene({
+      width: ART_W,
+      height: ART_H,
+      seed: String(data.slug),
+      avoid: burst.rings,
+      letterBox: burst.letter?.box,
+    })
+  : [];
+
+
+// Card titles. Written out here (rather than built from AUDIENCE_LABELS) so the
+// cards can say "Community Catalog" while the shared label elsewhere on the
+// site stays "Community Member".
+const roleTitles = {
+  teacher: 'Teacher Catalog',
+  student: 'Student Catalog',
+  community: 'Community Catalog',
+} as const;
 
 const roleDescriptions = {
-  teacher: 'Topical and pedagogical tags to help plan lessons with local data.',
-  student: 'A student-friendly selection of datasets for projects and exploration.',
-  community: 'Topical tags for exploring data about where you live.',
+  teacher:
+    'View all datasets in our catalog relevant to your community, each tagged with K-12 statistics and data science topics to make lesson planning easier.',
+  student:
+    'View all datasets in our catalog relevant to your community, screened for topical appropriateness for a K-12 student audience.',
+  community: 'View all datasets in our catalog relevant to your community.',
 } as const;
 ---
 
@@ -35,73 +147,100 @@ const roleDescriptions = {
   description={data.description ??
     `${libraryTitle}: local data for teachers, students, and community members.`}
   communityName={libraryTitle}
-  communityLocation={location || undefined}
-  communityBase={base}
+  communitySlug={data.slug}
+  page="home"
+  footerTitle={footerTitle}
 >
   <section class="landing">
-    <header class="landing-header">
-      {location && <p class="kicker">{location}</p>}
-      <h1>{welcomeHeading}</h1>
-      <p class="intro">
-        {
-          data.description ??
-            `Open data about ${placeName}, selected from the Community Data Libraries catalog.`
-        }
-      </p>
-    </header>
+    <!-- Hero: the state with its county filled in, on a dotted burst (left),
+         with the left-aligned title and intro to its right. Stacks
+         on narrow screens. -->
+    <div class="hero">
+      {
+        shapes && burst && (
+          <div class="county-band">
+            <div class="county-art-frame">
+              <svg class="county-art" viewBox={`0 0 ${ART_W} ${ART_H}`} role="img" aria-label={mapLabel}>
+                <defs>
+                  <filter id="county-shadow" x="-30%" y="-30%" width="160%" height="160%">
+                    <feDropShadow dx="2" dy="3" stdDeviation="2" flood-color="#06322c" flood-opacity="0.35" />
+                  </filter>
+                </defs>
+                <g class="scene-dots" aria-hidden="true">
+                  {sceneDots.map((dot) => (
+                    <circle cx={dot.cx} cy={dot.cy} r={dot.r} fill={dot.fill} />
+                  ))}
+                </g>
+                <g aria-hidden="true">
+                  {burst.dots.map((dot) => (
+                    <circle cx={dot.cx} cy={dot.cy} r={dot.r} fill={dot.fill} />
+                  ))}
+                </g>
+                <g transform={burst.transform}>
+                  <path class="state-shape" d={shapes.state.d} fill-rule="evenodd" vector-effect="non-scaling-stroke" />
+                  <g filter="url(#county-shadow)">
+                    {/* Gold halo: the county drawn again with a wide stroke underneath,
+                        so a gold outline traces the county's own shape. */}
+                    <path class="county-halo" d={shapes.county.d} vector-effect="non-scaling-stroke" />
+                    <path class="county-shape" d={shapes.county.d} fill-rule="evenodd" vector-effect="non-scaling-stroke" />
+                  </g>
+                </g>
+                {burst.letter && (
+                  <g aria-hidden="true">
+                    {/* Navy grosgrain: horizontal ribs (highlight, body, groove), the
+                        same stops as .footer-mark in CommunityLayout. */}
+                    <pattern id="county-initial-grosgrain" patternUnits="userSpaceOnUse" width="4" height="3.5">
+                      <rect width="4" height="1" fill="#3D5A80" />
+                      <rect y="1" width="4" height="1.5" fill="#31496A" />
+                      <rect y="2.5" width="4" height="1" fill="#22374F" />
+                    </pattern>
+                    <text
+                      class="county-initial"
+                      x={burst.letter.x}
+                      y={burst.letter.y}
+                      font-size={burst.letter.size}
+                      text-anchor="middle"
+                      fill="url(#county-initial-grosgrain)"
+                      filter="url(#county-shadow)"
+                    >{countyInitial}</text>
+                  </g>
+                )}
+              </svg>
+            </div>
+          </div>
+        )
+      }
 
-    <section class="roles" aria-labelledby="roles-heading">
-      <h2 id="roles-heading">How will you use the library?</h2>
-      <div class="role-grid">
-        {
-          AUDIENCE_ROLES.map((role) => (
-            <a
-              href={`${catalogHref}?audience=${role}`}
-              class={`role-card role-${role}`}
-              data-audience={role}
-            >
-              <span class="role-name">{AUDIENCE_LABELS[role]}</span>
+      <header class="landing-header">
+        <h1>{pageHeading}</h1>
+        <p class="intro">{tagline}</p>
+      </header>
+    </div>
+
+    <!-- Three equal-width cards (one per audience), spaced apart and raised with
+         a drop shadow so they read as big, pressable entry points. They're
+         links, not buttons, since each one navigates to the catalog. -->
+    <section class="roles" aria-label="How will you use the library?">
+      {
+        AUDIENCE_ROLES.map((role) => (
+          <a
+            href={`${catalogHref}?audience=${role}`}
+            class={`role-panel role-${role}`}
+            data-audience={role}
+          >
+            <span class="role-inner">
+              <span class="role-name">{roleTitles[role]}</span>
               <span class="role-desc">{roleDescriptions[role]}</span>
-              <span class="role-cta">Open the catalog →</span>
-            </a>
-          ))
-        }
-      </div>
-      <p class="role-note">
-        Your choice only adjusts which datasets and tags are shown. No sign-in is needed.
-      </p>
-    </section>
-
-    <section class="contact" aria-labelledby="contact-heading">
-      <div class="contact-intro">
-        <h2 id="contact-heading">Contact the librarian</h2>
-        <p>
-          Questions about local data, or ideas for this library? Send {libraryTitle}'s librarian a
-          message and they'll reply by email.
-        </p>
-      </div>
-      <form class="contact-form" id="contact-form" data-slug={data.slug} novalidate>
-        <div class="hp" aria-hidden="true">
-          <label>Leave this empty <input name="website" type="text" tabindex="-1" autocomplete="off" /></label>
-        </div>
-        <div class="contact-row">
-          <label>
-            <span>Your name</span>
-            <input name="name" type="text" maxlength="100" required autocomplete="name" />
-          </label>
-          <label>
-            <span>Your email</span>
-            <input name="email" type="email" maxlength="254" required autocomplete="email" />
-          </label>
-        </div>
-        <label>
-          <span>Message</span>
-          <textarea name="message" rows="5" minlength="10" maxlength="3000" required></textarea>
-        </label>
-        <p class="contact-note">Your email is shared only with this library's librarian so they can reply.</p>
-        <p class="contact-status" id="contact-status" role="status"></p>
-        <button type="submit" id="contact-submit">Send message</button>
-      </form>
+              <span class="role-arrow" aria-hidden="true">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="5" y1="12" x2="19" y2="12" />
+                  <polyline points="12 5 19 12 12 19" />
+                </svg>
+              </span>
+            </span>
+          </a>
+        ))
+      }
     </section>
   </section>
 
@@ -111,50 +250,9 @@ const roleDescriptions = {
 
     // The link already carries ?audience=; saving here also covers the case
     // where the visitor later returns to the catalog through the nav.
-    // Contact form: posts to the library-contact function, which forwards the message
-    // to the librarians without ever exposing their emails to the page.
-    const contactForm = document.getElementById('contact-form') as HTMLFormElement | null;
-    if (contactForm) {
-      const startedAt = Date.now();
-      const status = document.getElementById('contact-status')!;
-      const submit = document.getElementById('contact-submit') as HTMLButtonElement;
-      contactForm.addEventListener('submit', async (event) => {
-        event.preventDefault();
-        if (!contactForm.reportValidity()) return;
-        const data = new FormData(contactForm);
-        submit.disabled = true;
-        status.textContent = 'Sending…';
-        status.dataset.state = '';
-        try {
-          const response = await fetch('/api/library-contact', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              slug: contactForm.dataset.slug,
-              name: data.get('name'),
-              email: data.get('email'),
-              message: data.get('message'),
-              website: data.get('website'),
-              started_at: startedAt,
-            }),
-          });
-          const payload = await response.json().catch(() => ({}));
-          if (!response.ok) throw new Error(payload.error ?? 'Your message could not be sent.');
-          contactForm.reset();
-          status.textContent = 'Thanks! Your message was sent to the librarian.';
-          status.dataset.state = 'ok';
-        } catch (err) {
-          status.textContent = err instanceof Error ? err.message : 'Your message could not be sent.';
-          status.dataset.state = 'error';
-        } finally {
-          submit.disabled = false;
-        }
-      });
-    }
-
-    document.querySelectorAll<HTMLAnchorElement>('.role-card[data-audience]').forEach((card) => {
-      card.addEventListener('click', () => {
-        const role = normalizeAudience(card.dataset.audience);
+    document.querySelectorAll<HTMLAnchorElement>('.role-panel[data-audience]').forEach((panel) => {
+      panel.addEventListener('click', () => {
+        const role = normalizeAudience(panel.dataset.audience);
         if (role) {
           saveAudience(role);
           document.dispatchEvent(
@@ -166,132 +264,97 @@ const roleDescriptions = {
   </script>
 
   <style>
-    .contact {
-      display: grid;
-      gap: var(--space-6);
-      padding: var(--space-6);
-      border: 1px solid var(--color-border);
-      border-radius: var(--radius-xl);
-      background: var(--color-surface);
-      box-shadow: var(--shadow-sm);
-      max-width: 820px;
-    }
-
-    .contact-intro {
-      display: grid;
-      gap: var(--space-2);
-    }
-
-    .contact h2,
-    .contact p {
-      margin: 0;
-    }
-
-    .contact-intro p,
-    .contact-note {
-      color: var(--color-text-muted);
-    }
-
-    .contact-note {
-      font-size: var(--font-size-xs);
-    }
-
-    .contact-form {
-      display: grid;
-      gap: var(--space-4);
-    }
-
-    .contact-row {
-      display: grid;
-      gap: var(--space-4);
-    }
-
-    @media (min-width: 640px) {
-      .contact-row {
-        grid-template-columns: 1fr 1fr;
-      }
-    }
-
-    .contact-form label {
-      display: grid;
-      gap: var(--space-1);
-      font-size: var(--font-size-sm);
-      font-weight: 600;
-    }
-
-    .contact-form input,
-    .contact-form textarea {
-      width: 100%;
-      min-width: 0;
-      padding: var(--space-3) var(--space-4);
-      background: var(--color-surface-raised);
-      border: 1px solid var(--color-border);
-      border-radius: var(--radius-md);
-      color: var(--color-text);
-      font-family: var(--font-sans);
-      font-size: var(--font-size-sm);
-      font-weight: 400;
-    }
-
-    .contact-form button {
-      justify-self: start;
-    }
-
-    .contact-form button:disabled {
-      opacity: 0.6;
-      cursor: wait;
-    }
-
-    .contact-status {
-      font-size: var(--font-size-sm);
-    }
-
-    .contact-status:empty {
-      display: none;
-    }
-
-    .contact-status[data-state='ok'] {
-      color: var(--color-primary);
-    }
-
-    .contact-status[data-state='error'] {
-      color: #b42318;
-    }
-
-    /* Honeypot: hidden from people, still in the form for bots. */
-    .hp {
-      position: absolute;
-      left: -10000px;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-    }
-
     .landing {
       display: grid;
       gap: var(--space-12);
     }
 
-    .landing-header {
-      display: grid;
-      gap: var(--space-4);
-      max-width: 70ch;
+    /* ── Hero: graphic on the left, text on the right ──
+       Flex-wrap means it stacks automatically on narrow screens. */
+    .hero {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--space-8);
+      padding-top: var(--space-8);
     }
 
-    .kicker {
+    .county-band {
+      position: relative;
+      flex: 0 0 auto;
+      width: min(100%, 420px);
+    }
+
+    .county-art-frame {
+      width: min(100%, 420px);
+      aspect-ratio: 4 / 3;
+    }
+
+    /* One SVG holds both the dots and the county, so they share coordinates. */
+    .county-art {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Background landscape: kept very light so it reads as texture. */
+    .scene-dots {
+      opacity: 0.6;
+    }
+
+    /* State in a pale teal tint; its county in a brighter version of the header/footer teal. */
+    .state-shape {
+      fill: #e4efee;
+      stroke: #3D707A; /* between the header/footer teal (#36606A) and the county (#45808A) */
+      stroke-width: 1.5;
+      stroke-linejoin: round;
+    }
+
+    /* Half of this stroke sits outside the county, so a hairline shows. White,
+       like the initial's edge, so the county reads as a cut-out on the state. */
+    .county-halo {
+      fill: none;
+      stroke: #ffffff;
+      stroke-width: 2.5;
+      stroke-linejoin: round;
+    }
+
+    /* A brighter cousin of the header and footer teal (#36606A), with a
+       darker edge. */
+    .county-shape {
+      fill: #45808A;
+      stroke: #2F5B63;
+      stroke-width: 1;
+      stroke-linejoin: round;
+    }
+
+    /* Large navy-grosgrain initial (fill is the SVG pattern). The soft
+       grey-mint edge matches the nav's exit door; the stroke is painted under
+       the fill, so only its outer half shows. */
+    .county-initial {
+      font-family: var(--font-display);
+      font-weight: 800;
+      stroke: #b1d9d4; /* the soft grey-mint of the nav's "Exit to CDL Main" door */
+      stroke-width: 3;
+      stroke-linejoin: round;
+      paint-order: stroke;
+    }
+
+    .landing-header {
+      display: grid;
+      justify-items: start;
+      gap: var(--space-4);
+      flex: 1 1 20rem;
+      max-width: 70ch;
       margin: 0;
-      font-family: var(--font-mono);
-      font-size: var(--font-size-xs);
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      color: var(--color-secondary);
+      text-align: left;
     }
 
     h1 {
       margin: 0;
       font-size: clamp(2.25rem, 5vw, 3.75rem);
       line-height: 1.05;
+      text-wrap: balance;
     }
 
     .intro {
@@ -299,94 +362,156 @@ const roleDescriptions = {
       font-size: var(--font-size-lg);
       color: var(--color-text-muted);
       line-height: var(--line-height-relaxed);
+      text-wrap: pretty;
     }
 
+    /* ── Audience cards ───────────────────────────
+       A little wider than <main>'s 1200px column: centred and up to 1440px
+       across (the full window on smaller screens), keeping a gutter at the
+       sides, with three equal columns and whitespace between. */
     .roles {
+      width: min(100vw, 1440px);
+      margin-left: calc(50% - min(50vw, 720px));
+      padding-inline: var(--space-6);
+      box-sizing: border-box;
       display: grid;
-      gap: var(--space-5);
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: var(--space-6);
+      padding-bottom: var(--space-8);
     }
 
-    .roles h2 {
-      margin: 0;
-      font-size: var(--font-size-2xl);
-    }
-
-    .role-grid {
+    .role-panel {
+      /* --bg: section tint; --ink: darker shade used for text and the arrow at rest */
+      /* Each card spans three rows of the cards' grid and shares them (subgrid):
+         title, description, arrow. A row is as tall as the tallest card's
+         content in it, so titles, descriptions and arrows line up across all
+         three cards at every width, and cards grow to fit their text instead of
+         overflowing. The vertical padding scales with the window for presence. */
       display: grid;
-      grid-template-columns: 1fr;
-      gap: var(--space-4);
-    }
-
-    @media (min-width: 900px) {
-      .role-grid {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-      }
-    }
-
-    .role-card {
-      display: grid;
-      gap: var(--space-2);
-      align-content: start;
-      padding: var(--space-6);
-      border: 1.5px solid var(--color-border);
-      border-radius: var(--radius-lg);
-      background: var(--color-surface);
-      color: var(--color-text);
+      grid-row: span 3;
+      grid-template-rows: subgrid;
+      row-gap: var(--space-4);
+      justify-items: center;
+      padding: clamp(var(--space-8), 5vw, 4.5rem) var(--space-8);
+      text-align: center;
+      background: var(--bg);
+      color: var(--ink);
+      border-radius: 0;
+      box-shadow:
+        0 2px 4px rgba(15, 23, 42, 0.06),
+        0 12px 28px -6px rgba(15, 23, 42, 0.2);
       text-decoration: none;
       transition:
-        transform 0.18s ease,
-        box-shadow 0.18s ease,
-        border-color 0.18s ease;
+        background-color 0.2s ease,
+        color 0.2s ease,
+        box-shadow 0.2s ease,
+        transform 0.2s ease;
     }
 
-    .role-card:hover,
-    .role-card:focus-visible {
-      transform: translateY(-3px);
-      box-shadow: var(--shadow-md);
-      text-decoration: none;
+    .role-teacher {
+      --bg: #e1f2f5;
+      --ink: #426f78;
     }
 
-    .role-teacher:hover,
-    .role-teacher:focus-visible {
-      border-color: var(--color-primary);
-      background: var(--color-primary-glow);
+    .role-student {
+      --bg: #e5f1df;
+      --ink: #56714d; /* darkened from #66865b for WCAG AA text contrast (4.65:1, 5.43:1 on hover) */
     }
 
-    .role-student:hover,
-    .role-student:focus-visible {
-      border-color: var(--color-secondary);
-      background: var(--color-secondary-glow);
+    .role-community {
+      --bg: #e4efee;
+      --ink: #496f6b;
     }
 
-    .role-community:hover,
-    .role-community:focus-visible {
-      border-color: var(--color-accent);
-      background: var(--color-accent-glow);
+    /* Let the title, description and arrow sit directly in the card's grid. */
+    .role-inner {
+      display: contents;
     }
 
     .role-name {
       font-family: var(--font-display);
-      font-size: var(--font-size-xl);
+      font-size: clamp(1.5rem, 2.4vw, 2.25rem);
       font-weight: 700;
+      line-height: 1.1;
+      letter-spacing: -0.02em;
+      color: inherit;
     }
 
     .role-desc {
-      font-size: var(--font-size-sm);
-      color: var(--color-text-muted);
-      line-height: var(--line-height-relaxed);
+      align-self: start;
+      max-width: 40ch;
+      font-size: var(--font-size-base);
+      line-height: 1.4;
+      color: inherit;
     }
 
-    .role-cta {
-      margin-top: var(--space-2);
-      font-size: var(--font-size-sm);
-      font-weight: 700;
-      color: var(--color-text-muted);
+    /* Circular arrow button: filled with the current text colour, the arrow itself
+       drawn in whatever the section background currently is. */
+    .role-arrow {
+      display: grid;
+      place-items: center;
+      width: 56px;
+      height: 56px;
+      border-radius: 50%;
+      background: currentColor;
+      color: inherit;
+      transition:
+        background-color 0.2s ease,
+        color 0.2s ease;
     }
 
-    .role-note {
-      margin: 0;
-      font-size: var(--font-size-sm);
-      color: var(--color-text-dim);
+    .role-arrow svg {
+      color: var(--bg);
+      transition: color 0.2s ease;
+    }
+
+    /* Hover: the whole band flips to the darker shade, text and arrow disc go white,
+       and the arrow glyph takes the (now dark) background colour. */
+    /* …and the card lifts a little, its shadow deepening; pressing it settles it
+       back down, like a big physical button. */
+    .role-panel:hover,
+    .role-panel:focus-visible {
+      background: var(--ink);
+      color: #ffffff;
+      text-decoration: none;
+      transform: translateY(-3px);
+      box-shadow:
+        0 4px 8px rgba(15, 23, 42, 0.08),
+        0 20px 40px -8px rgba(15, 23, 42, 0.28);
+    }
+
+    .role-panel:active {
+      transform: translateY(0);
+      box-shadow:
+        0 1px 2px rgba(15, 23, 42, 0.08),
+        0 6px 14px -4px rgba(15, 23, 42, 0.2);
+    }
+
+    .role-panel:hover .role-arrow svg,
+    .role-panel:focus-visible .role-arrow svg {
+      color: var(--ink);
+    }
+
+    @media (max-width: 900px) {
+      .roles {
+        grid-template-columns: 1fr;
+      }
+      .role-panel {
+        padding-block: var(--space-12);
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .role-panel:hover,
+      .role-panel:focus-visible,
+      .role-panel:active {
+        transform: none;
+      }
+      .role-panel,
+      .role-arrow,
+      .role-arrow svg {
+        transition: none;
+      }
     }
   </style>
 </CommunityLayout>

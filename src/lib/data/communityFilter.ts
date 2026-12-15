@@ -34,21 +34,50 @@ export interface CatalogEntryData {
   sensitive?: boolean;
   /** Canonical (SQLite) student classification; 'unreviewed' uses the legacy fallback. */
   studentSuitability?: StudentSuitability;
-  /** Places the dataset describes: 'US', 2-digit state FIPS, or 5-digit county FIPS. */
+  /** Places the dataset describes: nation, states, counties, census tracts or ZCTAs. */
   coverage?: CoverageEntry[];
   /** Finest geographic level the data resolves to. */
   granularity?: Granularity;
 }
 
 export type StudentSuitability = 'suitable' | 'not_suitable' | 'unreviewed';
-export type Granularity = 'nation' | 'state' | 'county' | 'zip' | 'point';
+export type Granularity = 'nation' | 'state' | 'county' | 'tract' | 'zip' | 'point';
+export type CoverageLevel = 'nation' | 'state' | 'county' | 'tract' | 'zip';
 export interface CoverageEntry {
-  level: 'nation' | 'state' | 'county';
+  level: CoverageLevel;
+  /** 'US', 2-digit state FIPS, 5-digit county FIPS, 11-digit tract GEOID, or 5-digit ZCTA (level 'zip'). */
   geoid: string;
+  /**
+   * Tract and zip entries only: the counties the place lies in, from the backend export.
+   * A tract's county is its first 5 digits; a ZCTA's come from the backend's Census
+   * ZCTA-to-county crosswalk (data/reference/zcta-county.json), largest share first.
+   */
+  counties?: string[];
 }
 
 /** Levels fine enough to show county-level data for a community. */
-const COUNTY_RESOLVABLE: readonly Granularity[] = ['county', 'zip', 'point'];
+const COUNTY_RESOLVABLE: readonly Granularity[] = ['county', 'tract', 'zip', 'point'];
+
+/**
+ * County FIPS codes a single county, tract or zip coverage entry lies in.
+ * Nation and state entries return [] (they cover whole areas; see matchesCommunity).
+ */
+export function entryCounties(entry: CoverageEntry): string[] {
+  if (entry.level === 'county') return [entry.geoid];
+  if (entry.level === 'tract') return entry.counties ?? [entry.geoid.slice(0, 5)];
+  if (entry.level === 'zip') return entry.counties ?? [];
+  return [];
+}
+
+const GRANULARITY_LABELS: Partial<Record<Granularity, string>> = {
+  tract: 'census tract',
+  zip: 'ZIP code (ZCTA)',
+};
+
+/** What one row describes, for data finer than a county ('census tract'), or null for other levels. */
+export function granularityLabel(granularity: Granularity | undefined): string | null {
+  return (granularity && GRANULARITY_LABELS[granularity]) ?? null;
+}
 
 /** The subset of community configuration this module needs. */
 export interface CommunityGeo {
@@ -96,10 +125,12 @@ export function communityGeoKeys(community: CommunityGeo): string[] {
  * Whether a catalog entry belongs in a community's catalog.
  *
  * Entries with canonical coverage (everything from the SQLite export):
- *   1. coverage includes the community's county FIPS -> include;
+ *   1. coverage includes the community's county, or a tract or ZCTA in it -> include.
+ *      A ZCTA that crosses county lines counts for every county it lists;
  *   2. coverage includes its state or the nation AND the data resolves to county
- *      level or finer (county, zip, point) -> include;
- *   3. otherwise exclude (e.g. state-only or national-only data).
+ *      level or finer (county, tract, zip, point) -> include;
+ *   3. otherwise exclude (e.g. state-only or national-only data, or tracts and
+ *      ZCTAs only in other counties).
  * Entries without coverage (hand-written guides and tools) fall back to tag matching.
  */
 export function matchesCommunity(entry: CatalogEntryData, community: CommunityGeo): boolean {
@@ -114,7 +145,7 @@ function matchesByCoverage(entry: CatalogEntryData, community: CommunityGeo): bo
   if (!countyFips) return false;
   const stateFips = countyFips.slice(0, 2);
   const coverage = entry.coverage ?? [];
-  if (coverage.some((c) => c.level === 'county' && c.geoid === countyFips)) return true;
+  if (coverage.some((c) => entryCounties(c).includes(countyFips))) return true;
   const coversArea = coverage.some(
     (c) => c.level === 'nation' || (c.level === 'state' && c.geoid === stateFips)
   );
@@ -177,10 +208,17 @@ export function topicalTags(entry: CatalogEntryData, community?: CommunityGeo): 
   return entry.tags.filter((tag) => !geoKeys.includes(slugify(tag)));
 }
 
-/** Display strings for a community library, derived from its configuration. */
+/**
+ * Display strings for a community library. Libraries are named by county and
+ * state (web#66), never by a librarian-chosen place name, e.g. "Knox County,
+ * TN Community Data Library". `place_name` may still be stored for older
+ * libraries but is not shown. Falls back to the library's `name` only when the
+ * county or state is missing.
+ */
 export interface CommunityNames {
   name: string;
-  place_name?: string;
+  county?: string;
+  state_code?: string;
 }
 
 export function communityDisplay(community: CommunityNames): {
@@ -188,11 +226,24 @@ export function communityDisplay(community: CommunityNames): {
   libraryTitle: string;
   welcomeHeading: string;
 } {
-  const place = community.place_name?.trim();
+  const county = community.county?.trim();
+  const state = community.state_code?.trim();
+  // e.g. "Knox County, TN"
+  const placeName = county && state ? `${county}, ${state}` : community.name;
   return {
-    placeName: place || community.name,
-    // e.g. "Knoxville Community Data Library"; falls back to the configured name.
-    libraryTitle: place ? `${place} Community Data Library` : community.name,
-    welcomeHeading: `Welcome to ${place || community.name}`,
+    placeName,
+    libraryTitle: county && state ? `${placeName} Community Data Library` : community.name,
+    welcomeHeading: `Welcome to ${placeName}`,
   };
+}
+
+/**
+ * Decorative initial for a community's artwork: the first letter of the county
+ * name, capitalised (e.g. "K" for Knox County). Washington, DC is its own case:
+ * its one "county" is the whole district, so it always reads "DC". Empty when
+ * there's no county name.
+ */
+export function countyInitial(community: { county?: string; state_code?: string }): string {
+  if (community.state_code === 'DC') return 'DC';
+  return (community.county ?? '').match(/\p{L}/u)?.[0]?.toLocaleUpperCase() ?? '';
 }

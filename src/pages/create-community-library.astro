@@ -3,13 +3,12 @@ import Layout from '@layouts/Layout.astro';
 import { getCollection } from 'astro:content';
 import { withBasePath } from '@lib/paths';
 
-// Existing libraries come from the same collection that generates community pages,
-// so this list can never drift from what is actually published.
-const communities = (await getCollection('communities')).sort((a, b) =>
-  a.data.name.localeCompare(b.data.name)
-);
+// The full list, with search, lives on /libraries; this page only counts them.
+const libraryCount = (await getCollection('communities')).length;
 
-const librarianPortalHref = withBasePath('/librarian/');
+const registerHref = withBasePath('/librarian/register/');
+const loginHref = withBasePath('/librarian/login/');
+const librariesHref = withBasePath('/libraries');
 ---
 
 <Layout
@@ -40,8 +39,8 @@ const librarianPortalHref = withBasePath('/librarian/');
         <h2>What you maintain</h2>
         <ul>
           <li>Your community's name and web address (slug).</li>
-          <li>Its geographic identifiers, especially the five-digit county FIPS code.</li>
-          <li>Who else can edit it: add colleagues as librarians by email.</li>
+          <li>The county it serves, picked from the Census list of U.S. counties.</li>
+          <li>Who else can edit it: add colleagues as editors by email.</li>
         </ul>
         <p class="note">
           Dataset details are maintained in the main library. To add a dataset, use
@@ -54,57 +53,43 @@ const librarianPortalHref = withBasePath('/librarian/');
       <h2 id="steps-heading">How to create one</h2>
       <ol>
         <li>
-          <strong>Check the list below.</strong> Each county can have one library. If yours already has
-          one, use the contact form on its page to reach its librarian instead of creating a duplicate.
+          <strong>Check the <a href={librariesHref}>list of community libraries</a>.</strong> Each county
+          can have one library. If yours already has one, use the contact form on its page to reach its
+          editors instead of creating a duplicate.
         </li>
         <li>
-          <strong>Create a librarian account.</strong> Sign up in the librarian portal with your email
+          <strong>Create a librarian account.</strong> <a href={loginHref}>Sign up</a> with your email
           address and confirm it from the email we send you.
         </li>
         <li>
-          <strong>Look up your county FIPS code.</strong> It is the five-digit code for your county (for
-          example, Knox County, Tennessee is <code>47093</code>). The
-          <a
-            href="https://www.census.gov/library/reference/code-lists/ansi.html"
-            target="_blank"
-            rel="noopener noreferrer">Census ANSI code lists</a
-          > include every county.
-        </li>
-        <li>
-          <strong>Register your library.</strong> In the portal, enter its name, state, county FIPS code, and
-          ZIP codes. You become its first librarian and can add colleagues afterwards.
+          <strong>Register your library.</strong> Enter its name and pick your county by typing its name
+          (for example, <em>Knox Tennessee</em>). You become its first editor and can add colleagues
+          afterwards.
         </li>
         <li>
           <strong>Approval.</strong> The Community Data Libraries team reviews new libraries. Once approved,
-          the site rebuilds within a few minutes and your library appears on the list below. After that,
-          your edits in the portal publish right away.
+          the site rebuilds within a few minutes and your library appears on the
+          <a href={librariesHref}>library list</a>. After that,
+          your edits in the portal are published on the next rebuild, a few minutes later.
         </li>
       </ol>
-      <a href={librarianPortalHref} class="button">Open the librarian portal</a>
+      <a href={registerHref} class="button">Register a library</a>
       <p class="note">Only librarians sign in. Visitors never need an account.</p>
     </section>
 
     <section class="existing" id="existing" aria-labelledby="existing-heading">
       <h2 id="existing-heading">Existing community libraries</h2>
-      {
-        communities.length > 0 ? (
-          <ul class="community-list">
-            {communities.map((community) => (
-              <li class="community-item">
-                <a href={withBasePath(`/communities/${community.data.slug}/`)}>
-                  {community.data.name}
-                </a>
-                <span class="community-meta">
-                  {[community.data.county, community.data.state_code].filter(Boolean).join(', ')}
-                  {community.data.county_fips && ` · FIPS ${community.data.county_fips}`}
-                </span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p class="empty-state">No community libraries have been created yet.</p>
-        )
-      }
+      <p class="note">
+        {libraryCount === 0
+          ? 'No community libraries have been created yet.'
+          : `There ${libraryCount === 1 ? 'is' : 'are'} ${libraryCount} community ${libraryCount === 1 ? 'library' : 'libraries'} so far. Search by name, county, city, or state to see whether yours already has one.`}
+      </p>
+      <form class="existing-search" action={librariesHref} method="get" role="search">
+        <label for="existing-q" class="visually-hidden">Search community libraries</label>
+        <input type="search" id="existing-q" name="q" placeholder="Try Knoxville, Knox County, or TN" />
+        <button type="submit" class="button">Search libraries</button>
+      </form>
+      <a href={librariesHref} class="see-all">See all community libraries</a>
     </section>
   </section>
 
@@ -198,40 +183,45 @@ const librarianPortalHref = withBasePath('/librarian/');
       font-size: var(--font-size-sm);
     }
 
-    .community-list {
-      list-style: none;
-      padding: 0;
-    }
-
-    .community-list li + li {
-      margin-top: 0;
-    }
-
-    .community-item {
+    .existing-search {
       display: flex;
       flex-wrap: wrap;
-      gap: var(--space-2) var(--space-4);
-      align-items: baseline;
-      padding: var(--space-3) 0;
-      border-bottom: 1px solid var(--color-border);
+      gap: var(--space-3);
+      align-items: center;
     }
 
-    .community-item a {
+    .existing-search input {
+      flex: 1 1 16rem;
+      max-width: 32rem;
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-md);
+      padding: var(--space-2) var(--space-3);
+      background: var(--color-surface-raised);
+      color: var(--color-text);
+      font-family: var(--font-sans);
+      font-size: var(--font-size-base);
+    }
+
+    .existing-search input:focus {
+      outline: none;
+      border-color: var(--color-primary);
+    }
+
+    .see-all {
+      justify-self: start;
       font-weight: 600;
     }
 
-    .community-meta {
-      font-size: var(--font-size-sm);
-      color: var(--color-text-dim);
-    }
-
-    .empty-state {
-      margin: 0;
-      padding: var(--space-6);
-      border: 1px dashed var(--color-border);
-      border-radius: var(--radius-md);
-      text-align: center;
-      color: var(--color-text-muted);
+    .visually-hidden {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
     }
   </style>
 </Layout>

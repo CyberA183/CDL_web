@@ -13,8 +13,8 @@ import { withBasePath } from '@lib/paths';
       </p>
       <p class="error-description community-missing" id="community-missing" hidden>
         We couldn't find that community library. See the
-        <a href={withBasePath('/create-community-library')}>list of community libraries</a>
-        or learn how to create one.
+        <a href={withBasePath('/libraries')}>list of community libraries</a>
+        or learn how to <a href={withBasePath('/create-community-library')}>create one</a>.
       </p>
       <div class="error-actions">
         <a href={withBasePath('/')} class="button"> Return to Home </a>
@@ -28,8 +28,11 @@ import { withBasePath } from '@lib/paths';
 </Layout>
 
 <script>
-  // Unknown community slugs are not generated at build time, so they land here.
-  if (window.location.pathname.includes('/communities/')) {
+  // Unknown community slugs are not generated at build time, so they land here,
+  // either at /web/communities/<slug>/ or at <slug>.<PUBLIC_LIBRARY_DOMAIN> (web#31).
+  const libraryDomain = import.meta.env.PUBLIC_LIBRARY_DOMAIN;
+  const onLibraryHost = Boolean(libraryDomain) && window.location.hostname.endsWith(`.${libraryDomain}`);
+  if (onLibraryHost || window.location.pathname.includes('/communities/')) {
     const note = document.getElementById('community-missing');
     if (note) note.hidden = false;
   }

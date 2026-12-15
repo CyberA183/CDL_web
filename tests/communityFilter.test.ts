@@ -5,6 +5,8 @@ import {
   canAudienceAccess,
   communityDisplay,
   communityGeoKeys,
+  entryCounties,
+  granularityLabel,
   matchesCommunity,
   normalizeAudience,
   roleView,
@@ -131,23 +133,44 @@ test('topicalTags falls back to non-geographic tags when themes are empty', () =
   assert.deepEqual(topicalTags(entry(), knox), ['education']);
 });
 
-test('communityDisplay derives heading and library title from place_name', () => {
+test('communityDisplay names the library by county and state', () => {
   assert.deepEqual(
-    communityDisplay({ name: 'Knox County Data Library', place_name: 'Knoxville' }),
+    communityDisplay({ name: 'Knox County Data Library', county: 'Knox County', state_code: 'TN' }),
     {
-      placeName: 'Knoxville',
-      libraryTitle: 'Knoxville Community Data Library',
-      welcomeHeading: 'Welcome to Knoxville',
+      placeName: 'Knox County, TN',
+      libraryTitle: 'Knox County, TN Community Data Library',
+      welcomeHeading: 'Welcome to Knox County, TN',
     }
   );
 });
 
-test('communityDisplay falls back to the library name without place_name', () => {
+test('communityDisplay ignores a stored place_name (web#66)', () => {
+  const knoxville = {
+    name: 'Knox County Data Library',
+    place_name: 'Knoxville',
+    county: 'Knox County',
+    state_code: 'TN',
+  };
+  const display = communityDisplay(knoxville);
+  assert.equal(display.placeName, 'Knox County, TN');
+  assert.equal(display.libraryTitle, 'Knox County, TN Community Data Library');
+  assert.ok(!Object.values(display).some((text) => text.includes('Knoxville')));
+});
+
+test('communityDisplay trims county and state', () => {
+  assert.equal(
+    communityDisplay({ name: 'X', county: ' Davidson County ', state_code: ' TN ' }).libraryTitle,
+    'Davidson County, TN Community Data Library'
+  );
+});
+
+test('communityDisplay falls back to the library name without county and state', () => {
   assert.deepEqual(communityDisplay({ name: 'Oak Ridge Data Library' }), {
     placeName: 'Oak Ridge Data Library',
     libraryTitle: 'Oak Ridge Data Library',
     welcomeHeading: 'Welcome to Oak Ridge Data Library',
   });
+  assert.equal(communityDisplay({ name: 'Oak Ridge Data Library', county: 'Anderson County' }).libraryTitle, 'Oak Ridge Data Library');
 });
 
 // ── Canonical coverage (SQLite export) ──────────────────────────────────────
@@ -170,7 +193,7 @@ test('coverage: county match includes the dataset', () => {
 
 test('coverage: national or same-state data needs county-level granularity', () => {
   const nation = [{ level: 'nation' as const, geoid: 'US' }];
-  for (const g of ['county', 'zip', 'point'] as const) {
+  for (const g of ['county', 'tract', 'zip', 'point'] as const) {
     assert.equal(matchesCommunity(covered(nation, g), knox), true, g);
   }
   assert.equal(matchesCommunity(covered(nation, 'state'), knox), false);
@@ -178,6 +201,71 @@ test('coverage: national or same-state data needs county-level granularity', () 
   assert.equal(matchesCommunity(covered(nation), knox), false);
   assert.equal(matchesCommunity(covered([{ level: 'state', geoid: '47' }], 'county'), knox), true);
   assert.equal(matchesCommunity(covered([{ level: 'state', geoid: '37' }], 'county'), knox), false);
+});
+
+// Tract and zip (ZCTA) coverage carries the counties it lies in, from the backend export.
+const tractInKnox = { level: 'tract' as const, geoid: '47093004600', counties: ['47093'] };
+const tractInDavidson = { level: 'tract' as const, geoid: '47037019500', counties: ['47037'] };
+// A ZCTA that crosses county lines lists every county it lies in (made-up example).
+const zipAcrossLines = { level: 'zip' as const, geoid: '37999', counties: ['47037', '47093'] };
+const zipInDavidson = { level: 'zip' as const, geoid: '37203', counties: ['47037'] };
+
+test('coverage: a tract matches the library of the county it lies in', () => {
+  assert.equal(matchesCommunity(covered([tractInKnox], 'tract'), knox), true);
+  assert.equal(matchesCommunity(covered([tractInKnox], 'tract'), davidson), false);
+  assert.equal(matchesCommunity(covered([tractInKnox, tractInDavidson], 'tract'), davidson), true);
+});
+
+test('coverage: a ZCTA that crosses county lines matches every county it lists', () => {
+  assert.equal(matchesCommunity(covered([zipAcrossLines], 'zip'), knox), true);
+  assert.equal(matchesCommunity(covered([zipAcrossLines], 'zip'), davidson), true);
+  assert.equal(matchesCommunity(covered([zipInDavidson], 'zip'), knox), false);
+  assert.equal(matchesCommunity(covered([zipInDavidson], 'zip'), davidson), true);
+});
+
+test('coverage: a ZCTA without its counties matches no library', () => {
+  assert.equal(matchesCommunity(covered([{ level: 'zip', geoid: '37919' }], 'zip'), knox), false);
+});
+
+test('coverage: each level, for the Knox County library', () => {
+  const cases: [CatalogEntryData['coverage'], CatalogEntryData['granularity'], boolean][] = [
+    [[{ level: 'nation', geoid: 'US' }], 'nation', false],
+    [[{ level: 'nation', geoid: 'US' }], 'county', true],
+    [[{ level: 'state', geoid: '47' }], 'state', false],
+    [[{ level: 'state', geoid: '47' }], 'tract', true],
+    [[{ level: 'county', geoid: '47093' }], 'county', true],
+    [[{ level: 'county', geoid: '47037' }], 'county', false],
+    [[tractInKnox], 'tract', true],
+    [[tractInDavidson], 'tract', false],
+    [[zipAcrossLines], 'zip', true],
+    [[zipInDavidson], 'zip', false],
+    [[{ level: 'nation', geoid: 'US' }], 'point', true],
+  ];
+  for (const [coverage, granularity, expected] of cases) {
+    assert.equal(
+      matchesCommunity(covered(coverage, granularity), knox),
+      expected,
+      JSON.stringify([coverage, granularity])
+    );
+  }
+});
+
+test('entryCounties: county, tract and zip entries name their counties; wider levels none', () => {
+  assert.deepEqual(entryCounties({ level: 'county', geoid: '47093' }), ['47093']);
+  assert.deepEqual(entryCounties(tractInKnox), ['47093']);
+  assert.deepEqual(entryCounties({ level: 'tract', geoid: '47093004600' }), ['47093']);
+  assert.deepEqual(entryCounties(zipAcrossLines), ['47037', '47093']);
+  assert.deepEqual(entryCounties({ level: 'zip', geoid: '37919' }), []);
+  assert.deepEqual(entryCounties({ level: 'state', geoid: '47' }), []);
+  assert.deepEqual(entryCounties({ level: 'nation', geoid: 'US' }), []);
+});
+
+test('granularityLabel names tract and ZIP data only', () => {
+  assert.equal(granularityLabel('tract'), 'census tract');
+  assert.equal(granularityLabel('zip'), 'ZIP code (ZCTA)');
+  for (const g of ['nation', 'state', 'county', 'point', undefined] as const) {
+    assert.equal(granularityLabel(g), null, String(g));
+  }
 });
 
 test('coverage wins over tags; entries without coverage still match by tag', () => {

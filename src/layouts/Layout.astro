@@ -1,7 +1,7 @@
 ---
 import Navigation from '@components/Navigation.astro';
 import { Image } from 'astro:assets';
-import { withBasePath } from '@lib/paths';
+import { libraryHref, withBasePath } from '@lib/paths';
 import cdlEmblem from '../assets/brand/cdl-emblem-transparent.png';
 // Lower-48 county (fainter) + state outlines from Census cb_2024 1:20m, Albers projection.
 // Strokes are baked into the SVG; loaded as a cached file rather than inlined on every page.
@@ -20,7 +20,7 @@ const {
 
 const siteTitle =
   title === 'Community Data Libraries' ? title : `${title} | Community Data Libraries`;
-const librarianPortalHref = withBasePath('/librarian/');
+const librarianLoginHref = withBasePath('/librarian/login/');
 ---
 
 <!doctype html>
@@ -54,8 +54,8 @@ const librarianPortalHref = withBasePath('/librarian/');
     <!-- Zen Maru Gothic: softly rounded sans for the nav bar -->
     <link href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700&display=swap" rel="stylesheet">
 
-    <!-- Micro 5 Charted: gridded pixel font for the homepage tagline -->
-    <link href="https://fonts.googleapis.com/css2?family=Micro+5+Charted&display=swap" rel="stylesheet">
+    <!-- Micro 5 + Micro 5 Charted: pixel font for the homepage tagline (plain letters layered over the gridded version) -->
+    <link href="https://fonts.googleapis.com/css2?family=Micro+5&family=Micro+5+Charted&display=swap" rel="stylesheet">
 
     <!-- Doto: dot-matrix font (round-dot ROND axis) for the nav "Community Data Libraries" name -->
     <link href="https://fonts.googleapis.com/css2?family=Doto:ROND,wght@0..100,100..900&display=swap" rel="stylesheet">
@@ -63,20 +63,15 @@ const librarianPortalHref = withBasePath('/librarian/');
     <link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@400;500&display=swap" rel="stylesheet">
 
     <title>{siteTitle}</title>
-    <!-- is:inline keeps this a classic script; Astro would otherwise bundle it as a
-         cross-origin module import, which identity.netlify.com's CORS headers block. -->
-    <script is:inline src="https://identity.netlify.com/v1/netlify-identity-widget.js"></script>
-    <script is:inline define:vars={{ librarianPortalHref }}>
-      // Sign-up confirmation and invite links land on the home page; after logging in
-      // there, send librarians to their portal. (Team members open /admin/ directly.)
-      if (window.netlifyIdentity) {
-        window.netlifyIdentity.on('init', (user) => {
-          if (!user && !document.location.pathname.startsWith(librarianPortalHref)) {
-            window.netlifyIdentity.on('login', () => {
-              document.location.href = librarianPortalHref;
-            });
-          }
-        });
+    <script is:inline define:vars={{ librarianLoginHref }}>
+      // Links in Netlify Identity emails (confirm, invite, password reset) land on the
+      // home page with a token in the hash; the librarian login page handles them.
+      // No Identity code loads on public pages.
+      if (
+        /(?:^#|&)(?:confirmation|invite|recovery|email_change)_token=|(?:^#|&)access_token=/.test(location.hash) &&
+        !location.pathname.startsWith(librarianLoginHref.replace(/\/$/, ''))
+      ) {
+        location.replace(librarianLoginHref + location.hash);
       }
     </script>
     <slot name="head" />
@@ -101,7 +96,8 @@ const librarianPortalHref = withBasePath('/librarian/');
           </div>
           <nav class="footer-links" aria-label="Footer navigation">
             <a href={withBasePath('/complete-catalog')}>Complete Catalog</a>
-            <a href={withBasePath('/communities/knox-county/')}>Example Community Library</a>
+            <a href={libraryHref('knox-county')}>Example Community Library</a>
+            <a href={withBasePath('/libraries')}>Find a Community Library</a>
             <a href={withBasePath('/create-community-library')}>Create a Community Library</a>
             <a href={withBasePath('/submit')}>Suggest a Dataset</a>
           </nav>
@@ -110,6 +106,10 @@ const librarianPortalHref = withBasePath('/librarian/');
           <p class="footer-copy">&copy; {new Date().getFullYear()} Community Data Libraries. Open source under GPL-3.0-only.</p>
           <p class="footer-tagline-bottom">
             Created by <a href="https://opalslab.org" target="_blank" rel="noopener noreferrer">OPALS Lab</a>
+            <span aria-hidden="true">·</span>
+            <a href="https://www.netlify.com" target="_blank" rel="noopener noreferrer">This site is powered by Netlify</a>
+            <span aria-hidden="true">·</span>
+            <a href="https://github.com/community-data-libraries/web/blob/main/CODE_OF_CONDUCT.md" target="_blank" rel="noopener noreferrer">Code of Conduct</a>
             <span aria-hidden="true">·</span>
             <!-- Email link: the address is never in the HTML (reversed in data attributes and
                  assembled by script only when used), which keeps simple scrapers from harvesting it. -->
